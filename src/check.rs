@@ -33,6 +33,7 @@ pub fn check(pkg: &Package) -> Result<Vec<String>> {
     check_solutions(pkg)?;
     check_attached(pkg)?;
     check_statement(pkg)?;
+    check_statement_duplicates(pkg, &mut warns)?;
     check_statement_images(pkg, &mut warns)?;
     check_duplicate_images(pkg, &mut warns)?;
     check_dangling(pkg)?;
@@ -40,6 +41,101 @@ pub fn check(pkg: &Package) -> Result<Vec<String>> {
     check_metadata(&pkg.meta, &mut warns)?;
     check_subtasks(&pkg.meta)?;
     Ok(warns)
+}
+
+fn visible_tests(pkg: &Package) -> Result<BTreeSet<u32>> {
+    Ok(crate::score::test_subtasks(pkg)?
+        .into_iter()
+        .filter(|(_, subtask)| pkg.meta.subtasks[*subtask as usize - 1].vis_input)
+        .map(|(id, _)| id)
+        .collect())
+}
+
+fn fenced_blocks(text: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut open: Option<(char, usize, Vec<&str>)> = None;
+    for line in text.lines() {
+        let trimmed = line.trim_start_matches(' ');
+        let indent = line.len() - trimmed.len();
+        let marker = trimmed.chars().next().unwrap_or(' ');
+        let count = trimmed.chars().take_while(|c| *c == marker).count();
+        if let Some((ch, len, body)) = &mut open {
+            if indent <= 3 && marker == *ch && count >= *len && trimmed[count..].trim().is_empty() {
+                blocks.push(body.join("\n"));
+                open = None;
+            } else {
+                body.push(line);
+            }
+        } else if indent <= 3
+            && (marker == '`' || marker == '~')
+            && count >= 3
+            && (marker != '`' || !trimmed[count..].contains('`'))
+        {
+            open = Some((marker, count, Vec::new()));
+        }
+    }
+    blocks
+}
+
+fn check_statement_duplicates(pkg: &Package, warns: &mut Vec<String>) -> Result<()> {
+    if pkg.meta.testing.kind == "interactor" {
+        return Ok(());
+    }
+    let visible = visible_tests(pkg)?;
+    for path in pkg
+        .files
+        .iter()
+        .filter(|p| p.starts_with("statement/") && p.ends_with(".md"))
+    {
+        let text = crate::package::read_text(pkg, path)?;
+        let blocks = fenced_blocks(&text);
+        if blocks.is_empty() {
+            continue;
+        }
+        for id in &visible {
+            let input = crate::package::read_text(pkg, &format!("tests/{id:03}i.txt"))?;
+            if blocks.iter().any(|b| b == input.trim_end_matches('\n')) {
+                warns.push(format!(
+                    "{path}: fenced block duplicates visible test {id:03} input"
+                ));
+            }
+        }
+        warn_example_duplicates(pkg, path, &blocks, warns)?;
+    }
+    Ok(())
+}
+
+fn warn_example_duplicates(
+    pkg: &Package,
+    path: &str,
+    blocks: &[String],
+    warns: &mut Vec<String>,
+) -> Result<()> {
+    for file in pkg
+        .files
+        .iter()
+        .filter(|p| p.starts_with("examples/") && p.ends_with("i.txt"))
+    {
+        let id = file
+            .trim_start_matches("examples/")
+            .trim_end_matches("i.txt");
+        let input = crate::package::read_text(pkg, file)?;
+        let output = crate::package::read_text(pkg, &format!("examples/{id}o.txt"))?;
+        let (input, output) = (input.trim_end_matches('\n'), output.trim_end_matches('\n'));
+        let pairs = blocks
+            .windows(2)
+            .filter(|pair| pair[0] == input && pair[1] == output)
+            .count();
+        if pairs > 0
+            && ((input.contains('\n') || output.contains('\n'))
+                || (pairs > 1 && input.len() + output.len() >= 16))
+        {
+            warns.push(format!(
+                "{path}: fenced blocks duplicate example {id} input/output"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn check_id(meta: &TaskMeta) -> Result<()> {

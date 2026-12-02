@@ -4,9 +4,12 @@ Use blank lines only between paragraphs; do not create Markdown hard line breaks
 Represent em dashes with a regular `-`, never `--`.
 Use KaTeX-compatible LaTeX inside `$...$` for mathematics.
 Inside math, prefer LaTeX commands such as `\leq` over Unicode symbols or ASCII forms such as `<=`.
+For prose lists of mathematical expressions or numbers, use separate math spans so the list can wrap on narrow screens.
 Use standard Markdown image syntax and only filenames listed as available.
 Do not use raw HTML images.
 Omit time and memory limits, output-flush instructions, query-limit failure behavior, and platform invocation help.
+When extracting statement prose, omit structured visible test input blocks, ordinary example inputs and outputs, and scoring tables; these are rendered separately.
+Preserve genuine interactive protocol and user-test instructions needed to communicate with the task, but omit platform-specific invocation help.
 
 Images:
 - Give each image a short caption from the surrounding text or the Typst `caption:`.

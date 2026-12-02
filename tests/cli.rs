@@ -40,6 +40,62 @@ fn check_fixture() {
 }
 
 #[test]
+fn check_warns_about_structured_statement_duplicates() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("addtwo");
+    fs::create_dir(&root).unwrap();
+    copy_dir("tests/fixtures/addtwo", &root);
+    let meta = fs::read_to_string(root.join("task.toml")).unwrap();
+    fs::write(
+        root.join("task.toml"),
+        format!("{meta}\n[[subtasks]]\ngroups = \"01-01\"\nvis_input = true\n"),
+    )
+    .unwrap();
+    fs::write(root.join("tgroups.txt"), "01: 001-002 2p\n").unwrap();
+    fs::create_dir(root.join("examples")).unwrap();
+    fs::write(root.join("examples/001i.txt"), "10\n20\n").unwrap();
+    fs::write(root.join("examples/001o.txt"), "30\n40\n").unwrap();
+    fs::write(
+        root.join("statement/en.md"),
+        "```\n1 2\n```\n~~~text\n10\n20\n~~~\n```\n30\n40\n```\n",
+    )
+    .unwrap();
+    bin()
+        .arg("check")
+        .arg(&root)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "statement/en.md: fenced block duplicates visible test 001 input",
+        ))
+        .stderr(predicate::str::contains(
+            "statement/en.md: fenced blocks duplicate example 001 input/output",
+        ));
+
+    fs::write(
+        root.join("statement/en.md"),
+        "```\n1 2\n```\n```\n10\n20\n```\n```\n30\n40\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("task.toml"),
+        format!(
+            "{}\n[[subtasks]]\ntests = \"001-002\"\npoints = 2\nvis_input = false\n",
+            meta.replace("score = 2\n", "")
+        ),
+    )
+    .unwrap();
+    fs::remove_file(root.join("tgroups.txt")).unwrap();
+    bin()
+        .arg("check")
+        .arg(&root)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("duplicates visible test").not())
+        .stderr(predicate::str::contains("duplicate example").not());
+}
+
+#[test]
 fn convert_roundtrip_is_flat() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("addtwo");
