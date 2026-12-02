@@ -210,6 +210,7 @@ struct LioTask {
     tests: Vec<LioTest>,
     reorder: Option<String>,
     tests_hash: Option<String>,
+    source_warnings: Vec<String>,
     solutions: Vec<String>,
     visible_input: bool,
     origin: LioOrigin,
@@ -243,7 +244,7 @@ impl LioTask {
         let interactive = testing_kind == "interactor";
         let mut tests = read_lio_tests(&src.join(&raw.tests_archive), interactive)?;
         let mut groups = raw.groups;
-        validate_groups(&groups, &tests, &raw.subtask_points)?;
+        let source_warnings = validate_groups(&groups, &tests, &raw.subtask_points)?;
         let reorder = reorder_groups(&mut groups, &mut tests);
         let tests_hash = if reorder.is_some() {
             Some(crate::measure::sha256_hex(&fs::read(
@@ -268,6 +269,7 @@ impl LioTask {
             tests,
             reorder,
             tests_hash,
+            source_warnings,
             solutions: cpp_solutions(src)?,
             visible_input: !interactive && has_visible_input(src)?,
             origin,
@@ -314,7 +316,8 @@ impl LioTask {
     ) -> Result<(Option<assist::ImportReview>, bool)> {
         let statement = dest.join("statement");
         fs::create_dir_all(&statement)?;
-        let assets = self.copy_statement_assets(src, dest, &statement)?;
+        let mut assets = self.copy_statement_assets(src, dest, &statement)?;
+        assets.warnings.extend(self.source_warnings.iter().cloned());
         for warning in &assets.warnings {
             detail(on_progress, 1, format!("warning: {warning}"));
         }
@@ -1353,7 +1356,7 @@ fn expand_groups(raw: Vec<RawGroup>) -> Result<Vec<LioGroup>> {
     Ok(out)
 }
 
-fn validate_groups(groups: &[LioGroup], tests: &[LioTest], points: &[u32]) -> Result<()> {
+fn validate_groups(groups: &[LioGroup], tests: &[LioTest], points: &[u32]) -> Result<Vec<String>> {
     for test in tests {
         if test.group != 0 && !groups.iter().any(|g| g.id == test.group) {
             bail!("unknown test group {}", test.group);
@@ -1371,6 +1374,7 @@ fn validate_groups(groups: &[LioGroup], tests: &[LioTest], points: &[u32]) -> Re
             bail!("invalid group {}", group.id);
         }
     }
+    let mut warnings = Vec::new();
     for (subtask, expected) in points.iter().enumerate().skip(1) {
         let total: u64 = groups
             .iter()
@@ -1378,10 +1382,12 @@ fn validate_groups(groups: &[LioGroup], tests: &[LioTest], points: &[u32]) -> Re
             .map(|g| u64::from(g.points))
             .sum();
         if total != u64::from(*expected) {
-            bail!("points mismatch for subtask {subtask}");
+            warnings.push(format!(
+                "subtask {subtask}: declared {expected} points, groups award {total}; retained group scoring, check original YAML"
+            ));
         }
     }
-    Ok(())
+    Ok(warnings)
 }
 
 fn reorder_groups(groups: &mut [LioGroup], tests: &mut [LioTest]) -> Option<String> {
