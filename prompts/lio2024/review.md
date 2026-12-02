@@ -6,7 +6,8 @@ Do not report the following known conventions as uncertainty:
 - a Typst `height:` on an image is never copied to `width`; when the pixel dimensions are listed the width is derived from the aspect ratio, otherwise the image renders at its natural size;
 - `@label` figure references are rendered as ordinary-language references, optionally without a number when there is one image;
 - `#hidden_text()`, `#restrictions_and_requirements()`, and `#flush_description()` are intentionally omitted.
-Only report genuine, unresolved ambiguities.
+Report ordinary example comments that need to be restored as separate example notes, and any visible test inputs, examples, or scoring tables duplicated in the prose.
+Otherwise only report genuine, unresolved ambiguities.
 
 Return a JSON object with these fields:
 - "uncertainties": strings describing anything you had to guess, or that the source leaves ambiguous.

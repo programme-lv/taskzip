@@ -4,4 +4,4 @@ Keep interaction constraints that define the task, such as the maximum number of
 Use the story generated earlier as context.
 Do not include the heading, examples, example tables, subtasks, or scoring.
 Do not restate input and output sections; interactive tasks have none.
-Omit platform invocation help, such as the contest system's user-test instructions.
+Preserve genuine user-test instructions needed for the interaction; omit platform-specific invocation help.
