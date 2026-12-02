@@ -377,7 +377,7 @@ fn import_interleaved_groups_preserves_scoring_and_tests() {
     fs::create_dir_all(src.join("testi")).unwrap();
     fs::create_dir(&out).unwrap();
     fs::write(src.join("teksts/tiny.typ"), "Story\n").unwrap();
-    fs::write(src.join("task.yaml"), "name: tiny\ntitle: Tiny\ntime_limit: 1\nmemory_limit: 256\ntests_archive: './testi/tests.zip'\nsubtask_points: [0, 40, 60]\ntests_groups:\n  - { groups: 0, points: 0, public: true, subtask: 0 }\n  - { groups: 1, points: 10, public: true, subtask: 1 }\n  - { groups: 2, points: 60, public: false, subtask: 2 }\n  - { groups: 3, points: 30, public: false, subtask: 1 }\n").unwrap();
+    fs::write(src.join("task.yaml"), "name: tiny\ntitle: Tiny\ntime_limit: 1\nmemory_limit: 256\ntests_archive: './testi/tests.zip'\nsubtask_points: [0, 41, 59]\ntests_groups:\n  - { groups: 0, points: 0, public: true, subtask: 0 }\n  - { groups: 1, points: 10, public: true, subtask: 1 }\n  - { groups: 2, points: 60, public: false, subtask: 2 }\n  - { groups: 3, points: 30, public: false, subtask: 1 }\n").unwrap();
     let zip_path = src.join("testi/tests.zip");
     let mut zip = zip::ZipWriter::new(fs::File::create(&zip_path).unwrap());
     for (name, data) in [
@@ -440,6 +440,7 @@ fn import_interleaved_groups_preserves_scoring_and_tests() {
     let readme = fs::read_to_string(task.join("readme.md")).unwrap();
     assert!(readme.contains("| 3 | 2 | 1 | 4-4 | 2-2 |"));
     assert!(readme.contains("| 2 | 3 | 2 | 2-3 | 3-4 |"));
+    assert!(readme.contains("subtask 1: declared 41 points, groups award 40"));
     assert_eq!(
         fs::read(task.join("archive/original/testi/tests.zip")).unwrap(),
         fs::read(zip_path).unwrap()
