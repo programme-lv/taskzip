@@ -208,6 +208,8 @@ struct LioTask {
     subtask_points: Vec<u32>,
     groups: Vec<LioGroup>,
     tests: Vec<LioTest>,
+    reorder: Option<String>,
+    tests_hash: Option<String>,
     solutions: Vec<String>,
     visible_input: bool,
     origin: LioOrigin,
@@ -239,7 +241,17 @@ impl LioTask {
             "simple"
         };
         let interactive = testing_kind == "interactor";
-        let tests = read_lio_tests(&src.join(&raw.tests_archive), interactive)?;
+        let mut tests = read_lio_tests(&src.join(&raw.tests_archive), interactive)?;
+        let mut groups = raw.groups;
+        validate_groups(&groups, &tests, &raw.subtask_points)?;
+        let reorder = reorder_groups(&mut groups, &mut tests);
+        let tests_hash = if reorder.is_some() {
+            Some(crate::measure::sha256_hex(&fs::read(
+                src.join(&raw.tests_archive),
+            )?))
+        } else {
+            None
+        };
         Ok(Self {
             id: format!("lio{}{}", origin.year, raw.name.to_lowercase()),
             title: raw.title,
@@ -252,8 +264,10 @@ impl LioTask {
             validator: raw.validator,
             tests_archive: raw.tests_archive,
             subtask_points: raw.subtask_points,
-            groups: raw.groups,
+            groups,
             tests,
+            reorder,
+            tests_hash,
             solutions: cpp_solutions(src)?,
             visible_input: !interactive && has_visible_input(src)?,
             origin,
@@ -333,15 +347,16 @@ impl LioTask {
         let interactive = self.testing_kind == "interactor";
         let has_examples = ai.as_ref().is_some_and(|parts| !parts.examples.is_empty());
         let has_solutions = !self.solutions.is_empty();
-        if !todo_items(
-            !skip_ai_import,
-            review,
-            interactive,
-            has_examples,
-            has_solutions,
-            &assets.warnings,
-        )
-        .is_empty()
+        if self.reorder.is_some()
+            || !todo_items(
+                !skip_ai_import,
+                review,
+                interactive,
+                has_examples,
+                has_solutions,
+                &assets.warnings,
+            )
+            .is_empty()
         {
             stage(on_progress, 0, "write readme");
             self.write_readme(
@@ -549,15 +564,25 @@ impl LioTask {
         has_solutions: bool,
         warnings: &[String],
     ) -> Result<()> {
-        let mut text = String::from("## TODO\n\n");
-        for item in todo_items(
+        let items = todo_items(
             ai_imported,
             review,
             self.testing_kind == "interactor",
             has_examples,
             has_solutions,
             warnings,
-        ) {
+        );
+        let mut text = String::new();
+        if let Some(mapping) = &self.reorder {
+            text.push_str("## Atbilstība oriģinālam\n\n");
+            text.push_str("Importējot grupas un testus pārkārtoja pēc apakšuzdevumiem, lai grupu intervāli būtu nepārtraukti. Punkti un publiskums nav mainīti; testu rindu beigas normalizētas uz LF tāpat kā citos importos. Sākotnējo secību un failu baitus var atjaunot pēc tabulas un arhivētajiem failiem.\n\n");
+            text.push_str(mapping);
+            text.push_str(&format!("\nOriģināls: `archive/original/task.yaml` un `archive/original/{}`. Testu arhīva SHA-256: `{}`.\n\n", self.tests_archive.trim_start_matches("./"), self.tests_hash.as_deref().unwrap()));
+        }
+        if !items.is_empty() {
+            text.push_str("## TODO\n\n");
+        }
+        for item in items {
             text.push_str(&format!("- [ ] {item}\n"));
         }
         fs::write(dest.join("readme.md"), text)?;
@@ -929,6 +954,12 @@ impl LioTask {
             }
             fs::copy(path, out)?;
         }
+        if self.reorder.is_some() {
+            let out = archive.join(&test_archive);
+            fs::create_dir_all(out.parent().unwrap())?;
+            fs::copy(src.join(&test_archive), out)?;
+            fs::copy(src.join("task.yaml"), archive.join("task.yaml"))?;
+        }
         Ok(())
     }
 
@@ -978,14 +1009,14 @@ fn pdf_is_figure(files: &[(String, PathBuf)], refs: &[String]) -> bool {
     let Some((_, pdf)) = files.iter().find(|(ext, _)| ext == "pdf") else {
         return false;
     };
-    let stem = pdf.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
-    let name = pdf.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+    // A compiled statement PDF can share the diagram's basename.
+    // Only an explicit PDF reference makes it a figure.
     refs.iter().any(|reference| {
-        reference == name
-            || Path::new(reference)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .is_some_and(|s| s == stem)
+        let path = Path::new(reference);
+        !path.is_absolute()
+            && !reference.starts_with("../")
+            && !reference.contains("://")
+            && path.file_name() == pdf.file_name()
     })
 }
 
@@ -1302,6 +1333,9 @@ fn expand_groups(raw: Vec<RawGroup>) -> Result<Vec<LioGroup>> {
     for g in raw {
         let ids = group_ids(&g.groups)?;
         let public = public_groups(&g.public)?;
+        if public.iter().any(|id| !ids.contains(id)) {
+            bail!("public group outside group range");
+        }
         let all_public = matches!(g.public, serde_yaml::Value::Bool(true));
         for id in ids {
             out.push(LioGroup {
@@ -1313,7 +1347,83 @@ fn expand_groups(raw: Vec<RawGroup>) -> Result<Vec<LioGroup>> {
         }
     }
     out.sort_by_key(|g| g.id);
+    if out.windows(2).any(|pair| pair[0].id == pair[1].id) {
+        bail!("duplicate group");
+    }
     Ok(out)
+}
+
+fn validate_groups(groups: &[LioGroup], tests: &[LioTest], points: &[u32]) -> Result<()> {
+    for test in tests {
+        if test.group != 0 && !groups.iter().any(|g| g.id == test.group) {
+            bail!("unknown test group {}", test.group);
+        }
+    }
+    for group in groups {
+        if group.id == 0 {
+            if group.subtask != 0 || group.points != 0 {
+                bail!("invalid example group scoring");
+            }
+        } else if group.subtask == 0
+            || points.get(group.subtask as usize).copied().unwrap_or(0) == 0
+            || !tests.iter().any(|t| t.group == group.id)
+        {
+            bail!("invalid group {}", group.id);
+        }
+    }
+    for (subtask, expected) in points.iter().enumerate().skip(1) {
+        let total: u64 = groups
+            .iter()
+            .filter(|g| g.id != 0 && g.subtask as usize == subtask)
+            .map(|g| u64::from(g.points))
+            .sum();
+        if total != u64::from(*expected) {
+            bail!("points mismatch for subtask {subtask}");
+        }
+    }
+    Ok(())
+}
+
+fn reorder_groups(groups: &mut [LioGroup], tests: &mut [LioTest]) -> Option<String> {
+    let original: Vec<_> = groups.iter().filter(|g| g.id != 0).map(|g| g.id).collect();
+    groups.sort_by_key(|g| (g.id != 0, g.subtask, g.id));
+    let ordered: Vec<_> = groups.iter().filter(|g| g.id != 0).map(|g| g.id).collect();
+    if original == ordered {
+        return None;
+    }
+    let mut starts = BTreeMap::new();
+    let mut start = 1;
+    for id in &original {
+        let count = tests.iter().filter(|t| t.group == *id).count();
+        starts.insert(*id, (start, start + count - 1));
+        start += count;
+    }
+    let positions: BTreeMap<_, _> = ordered.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+    tests.sort_by_key(|t| {
+        if t.group == 0 {
+            0
+        } else {
+            positions[&t.group] + 1
+        }
+    });
+    let mut text = String::from("| Sākotnējā grupa (ID) | Jaunā grupa | Apakšuzdevums | Sākotnējie testi | Jaunie testi |\n| --- | --- | --- | --- | --- |\n");
+    start = 1;
+    for (i, group) in groups.iter().filter(|g| g.id != 0).enumerate() {
+        let (old_start, old_end) = starts[&group.id];
+        let end = start + old_end - old_start;
+        text.push_str(&format!(
+            "| {} | {} | {} | {}-{} | {}-{} |\n",
+            group.id,
+            i + 1,
+            group.subtask,
+            old_start,
+            old_end,
+            start,
+            end
+        ));
+        start = end + 1;
+    }
+    Some(text)
 }
 
 fn group_ids(value: &serde_yaml::Value) -> Result<Vec<u32>> {
@@ -1323,6 +1433,9 @@ fn group_ids(value: &serde_yaml::Value) -> Result<Vec<u32>> {
         serde_yaml::Value::Sequence(v) if v.len() == 2 => {
             let a = value_u32(&v[0])?;
             let b = value_u32(&v[1])?;
+            if a > b {
+                bail!("invalid group range");
+            }
             Ok((a..=b).collect())
         }
         _ => bail!("unsupported groups value"),
@@ -1372,10 +1485,13 @@ fn read_lio_tests(path: &Path, interactive: bool) -> Result<Vec<LioTest>> {
         let pair = entries
             .entry((parsed.group, parsed.no_in_group))
             .or_default();
-        if parsed.input {
-            pair.0 = Some(bytes);
+        let slot = if parsed.input {
+            &mut pair.0
         } else {
-            pair.1 = Some(bytes);
+            &mut pair.1
+        };
+        if slot.replace(bytes).is_some() {
+            bail!("duplicate test {name}");
         }
     }
     entries
@@ -1417,7 +1533,7 @@ fn parse_lio_test_name(name: &str) -> Result<ParsedTestName> {
     let suffix = &rest[digits..];
     let no_in_group = if suffix.is_empty() {
         1
-    } else if suffix.len() == 1 {
+    } else if suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_lowercase() {
         suffix.as_bytes()[0] as u32 - b'a' as u32 + 1
     } else {
         bail!("bad test filename {name}");
@@ -1537,6 +1653,18 @@ fn string_array(items: &[String]) -> String {
 mod tests {
     use super::*;
     use crate::assist::{DroppedTag, ImportReview, SuggestedTag};
+
+    #[test]
+    fn statement_pdf_does_not_shadow_referenced_raster() {
+        let files = vec![
+            ("pdf".into(), PathBuf::from("teksts/trijsturi.pdf")),
+            ("png".into(), PathBuf::from("teksts/trijsturi.png")),
+        ];
+        let raster_refs = image_references(r#"image("trijsturi.png", width: 100%)"#);
+        assert_eq!(preferred_asset(&files, &raster_refs).unwrap().0, "png");
+        let pdf_refs = image_references(r#"image("./trijsturi.pdf")"#);
+        assert_eq!(preferred_asset(&files, &pdf_refs).unwrap().0, "pdf");
+    }
 
     #[test]
     fn todo_items_surface_review_findings() {

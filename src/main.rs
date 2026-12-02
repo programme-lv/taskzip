@@ -718,8 +718,8 @@ fn parse_lio_year(value: &str) -> Result<i32, String> {
         }
         _ => return Err("use YYYY or YYYY/YYYY".into()),
     };
-    if !(1986..=current_year()).contains(&year) {
-        return Err(format!("year must be 1986-{}", current_year()));
+    if !(1986..=current_year() + 1).contains(&year) {
+        return Err(format!("year must be 1986-{}", current_year() + 1));
     }
     Ok(year)
 }
