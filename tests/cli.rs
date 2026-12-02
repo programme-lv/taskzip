@@ -368,6 +368,85 @@ fn import_lio2024_fixture() {
         .stdout(predicate::str::contains("ok: lio2026tiny"));
 }
 
+#[test]
+fn import_interleaved_groups_preserves_scoring_and_tests() {
+    let dir = tempdir().unwrap();
+    let src = dir.path().join("src");
+    let out = dir.path().join("out");
+    fs::create_dir_all(src.join("teksts")).unwrap();
+    fs::create_dir_all(src.join("testi")).unwrap();
+    fs::create_dir(&out).unwrap();
+    fs::write(src.join("teksts/tiny.typ"), "Story\n").unwrap();
+    fs::write(src.join("task.yaml"), "name: tiny\ntitle: Tiny\ntime_limit: 1\nmemory_limit: 256\ntests_archive: './testi/tests.zip'\nsubtask_points: [0, 40, 60]\ntests_groups:\n  - { groups: 0, points: 0, public: true, subtask: 0 }\n  - { groups: 1, points: 10, public: true, subtask: 1 }\n  - { groups: 2, points: 60, public: false, subtask: 2 }\n  - { groups: 3, points: 30, public: false, subtask: 1 }\n").unwrap();
+    let zip_path = src.join("testi/tests.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&zip_path).unwrap());
+    for (name, data) in [
+        ("t.i0", "0\n"),
+        ("t.o0", "0\n"),
+        ("t.i1", "1\n"),
+        ("t.o1", "11\n"),
+        ("t.i2a", "2\r\n"),
+        ("t.o2a", "22\r\n"),
+        ("t.i2b", "3\n"),
+        ("t.o2b", "33\n"),
+        ("t.i3", "4\n"),
+        ("t.o3", "44\n"),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(data.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    bin()
+        .args(["import", "lio2024"])
+        .arg(&src)
+        .arg(&out)
+        .args([
+            "--skip-ai-import",
+            "--year",
+            "2025/2026",
+            "--stage",
+            "school",
+            "--division",
+            "junior",
+            "--authors",
+            "A. Author",
+        ])
+        .assert()
+        .success();
+    let task = out.join("lio2026tiny");
+    assert_eq!(
+        fs::read_to_string(task.join("tgroups.txt")).unwrap(),
+        "01: 001-001 10p *\n02: 002-002 30p\n03: 003-004 60p\n"
+    );
+    for (id, input, answer) in [
+        (1, "1\n", "11\n"),
+        (2, "4\n", "44\n"),
+        (3, "2\n", "22\n"),
+        (4, "3\n", "33\n"),
+    ] {
+        assert_eq!(
+            fs::read(task.join(format!("tests/{id:03}i.txt"))).unwrap(),
+            input.as_bytes()
+        );
+        assert_eq!(
+            fs::read(task.join(format!("tests/{id:03}o.txt"))).unwrap(),
+            answer.as_bytes()
+        );
+    }
+    let meta = fs::read_to_string(task.join("task.toml")).unwrap();
+    assert!(meta.contains("groups = \"01-02\""));
+    assert!(meta.contains("groups = \"03-03\""));
+    let readme = fs::read_to_string(task.join("readme.md")).unwrap();
+    assert!(readme.contains("| 3 | 2 | 1 | 4-4 | 2-2 |"));
+    assert!(readme.contains("| 2 | 3 | 2 | 2-3 | 3-4 |"));
+    assert_eq!(
+        fs::read(task.join("archive/original/testi/tests.zip")).unwrap(),
+        fs::read(zip_path).unwrap()
+    );
+    bin().arg("check").arg(task).assert().success();
+}
+
 fn write_lio_zip(path: &std::path::Path) {
     let file = fs::File::create(path).unwrap();
     let mut zip = zip::ZipWriter::new(file);
