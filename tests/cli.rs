@@ -691,3 +691,43 @@ fn verify_fixture() {
         .success()
         .stdout("ok: addtwo (solutions: 1)\n");
 }
+
+#[test]
+fn checker_group_earns_its_lowest_percentage() {
+    let dir = tempdir().unwrap();
+    let task = dir.path().join("half");
+    fs::create_dir_all(task.join("statement")).unwrap();
+    fs::create_dir_all(task.join("tests")).unwrap();
+    fs::create_dir_all(task.join("solutions")).unwrap();
+    fs::write(task.join("statement/en.md"), "Story\n-----\n\nHalf.\n").unwrap();
+    for id in 1..=4 {
+        fs::write(task.join(format!("tests/{id:03}i.txt")), format!("{id}\n")).unwrap();
+        fs::write(task.join(format!("tests/{id:03}o.txt")), format!("{id}\n")).unwrap();
+    }
+    // Test 2 gets half of the points and test 3 is wrong.
+    fs::write(
+        task.join("checker.cpp"),
+        "#include \"testlib.h\"\nint main(int c, char** v) { registerTestlibCmd(c, v); int x = ouf.readInt(); if (x == 2) quitf(_pc(50), \"half\"); if (x == 3) quitf(_wa, \"wrong\"); quitf(_ok, \"ok\"); }\n",
+    )
+    .unwrap();
+    fs::write(
+        task.join("solutions/a.cpp"),
+        "#include <iostream>\nint main() { int x; std::cin >> x; std::cout << x; }\n",
+    )
+    .unwrap();
+    fs::write(
+        task.join("tgroups.txt"),
+        "01: 001-002 10p\n02: 003-003 20p\n03: 004-004 40p\n",
+    )
+    .unwrap();
+    fs::write(
+        task.join("task.toml"),
+        "taskzip = 1\nid = 'half'\n[name]\nen = 'Half'\n[testing]\ntype = 'checker'\ncpu_ms = 1000\nmem_mib = 64\n[[subtasks]]\ngroups = \"01-03\"\n[subtasks.description]\nen = 'All'\n[[solutions]]\nfname = 'a.cpp'\nsubtasks = []\n",
+    )
+    .unwrap();
+    bin()
+        .args(["score", "--no-cache", task.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("45"));
+}

@@ -347,17 +347,15 @@ struct Judge {
 fn build_judge(pkg: &Package, work: &TempDir) -> Result<Judge> {
     let kind = pkg.meta.testing.kind.clone();
     let checker = if kind == "checker" {
-        Some(compile_cpp(
+        Some(compile_judge(
             &pkg.root.join("checker.cpp"),
             &work.path().join("checker"),
-            &[],
-            true,
         )?)
     } else {
         None
     };
     let interactor = if kind == "interactor" {
-        Some(compile_interactor(
+        Some(compile_judge(
             &pkg.root.join("interactor.cpp"),
             &work.path().join("interactor"),
         )?)
@@ -396,14 +394,14 @@ fn run_one(pkg: &Package, solution: &Path, judge: &Judge, id: u32, limits: Limit
         "checker" => {
             let work = TempDir::new()?;
             let outp = work.path().join(format!("{id:03}.out"));
-            u8::from(run_checker(
+            run_checker(
                 judge.checker.as_ref().unwrap(),
                 &input,
                 &answer,
                 solution,
                 &outp,
                 limits,
-            )?) * 100
+            )?
         }
         "interactor" => run_interactor(
             judge.interactor.as_ref().unwrap(),
@@ -472,10 +470,10 @@ fn run_checker(
     solution: &Path,
     output: &Path,
     limits: Limits,
-) -> Result<bool> {
+) -> Result<u8> {
     let run = run::run(solution, &[], Some(input.to_path_buf()), limits)?;
     if run_failed(&run, limits) {
-        return Ok(false);
+        return Ok(0);
     }
     fs::write(output, &run.stdout)?;
     let status = Command::new(checker)
@@ -486,7 +484,11 @@ fn run_checker(
         .stderr(Stdio::null())
         .status()
         .context("run checker")?;
-    Ok(status.success())
+    Ok(match status.code() {
+        Some(0) => 100,
+        Some(code @ 50..=150) => (code - 50) as u8,
+        _ => 0,
+    })
 }
 
 fn run_interactor(
@@ -533,7 +535,7 @@ pub(crate) fn compile_cpp(
     compile_cpp_defines(src, out, extra, include_testlib, &[])
 }
 
-fn compile_interactor(src: &Path, out: &Path) -> Result<PathBuf> {
+fn compile_judge(src: &Path, out: &Path) -> Result<PathBuf> {
     compile_cpp_defines(src, out, &[], true, &["-DPC_BASE_EXIT_CODE=50"])
 }
 
