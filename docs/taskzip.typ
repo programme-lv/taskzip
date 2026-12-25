@@ -197,10 +197,18 @@ test percentages divided by 100 and the total equals the test count
 (@sec:tests).
 
 If at least one subtask is declared, scoring is by subtasks.
-For simple and checker tasks, a scoring unit awards its points only if every
-test in it passes. For interactive tasks, a test may earn a partial
-percentage, and the unit awards its points in proportion to the mean
-percentage of its tests, rounded to `0.01` point:
+For simple tasks, a scoring unit awards its points only if every test in it
+passes. A checker or an interactor may give a test a partial percentage
+(@sec:judging, @sec:interactor). A unit of a checker task then awards its
+points in proportion to the lowest percentage of its tests, so one rejected
+test still loses the whole unit:
+
+```text
+unit_score = points * min(test_percent) / 100
+```
+
+A unit of an interactive task uses the mean percentage of its tests, rounded
+to `0.01` point:
 
 ```text
 unit_score = points * sum(test_percent) / (100 * test_count)
@@ -321,6 +329,12 @@ Checker source files MUST be C++, at most 2 MiB each (limit
 Implementations are expected to use `testlib.h`; see
 #link("https://codeforces.com/blog/entry/18431")[the testlib introduction]
 and @app:testlib.
+
+The exit status is the verdict. Tooling MUST compile checkers with testlib's
+partial-score exit codes starting at `50`, for example with
+`-DPC_BASE_EXIT_CODE=50`, as for interactors. Then `0` accepts the output,
+`50` to `150` (`_pc(p)`) gives the test `exit_code - 50` percent, and any other
+code rejects the output. Checkers MUST NOT use `quitp`.
 
 == Statements
 

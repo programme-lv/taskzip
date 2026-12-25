@@ -46,7 +46,7 @@ fn score_subtasks(
     groups: &[TestGroup],
 ) -> Result<f64> {
     let percents = verdict_map(tests, verdicts);
-    let partial = meta.testing.kind == "interactor";
+    let interactive = meta.testing.kind == "interactor";
     let mut centi = 0u32;
     for st in &meta.subtasks {
         if let Some(spec) = &st.tests {
@@ -54,7 +54,7 @@ fn score_subtasks(
                 st.points.unwrap_or(0),
                 &parse_range(spec)?,
                 &percents,
-                partial,
+                interactive,
             );
         } else if let Some(spec) = &st.groups {
             for id in parse_range(spec)? {
@@ -62,7 +62,7 @@ fn score_subtasks(
                     .iter()
                     .find(|g| g.id == id)
                     .ok_or_else(|| anyhow::anyhow!("missing test group {id:02}"))?;
-                centi += group_centi(g.points, &parse_range(&g.tests)?, &percents, partial);
+                centi += group_centi(g.points, &parse_range(&g.tests)?, &percents, interactive);
             }
         }
     }
@@ -73,18 +73,20 @@ fn group_centi(
     points: u32,
     ids: &[u32],
     percents: &std::collections::HashMap<u32, u8>,
-    partial: bool,
+    interactive: bool,
 ) -> u32 {
     if ids.is_empty() {
         return 0;
     }
     let mut sum = 0u32;
+    let mut lowest = 100u32;
     for t in ids {
         let percent = u32::from(percents.get(t).copied().unwrap_or(0));
-        if !partial && percent != 100 {
-            return 0;
-        }
         sum += percent;
+        lowest = lowest.min(percent);
+    }
+    if !interactive {
+        return points * lowest;
     }
     let n = ids.len() as u32;
     (points * sum + n / 2) / n

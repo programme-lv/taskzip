@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const CACHE_VERSION: u32 = 1;
-const RUNNER_VERSION: &str = "taskzip-score-1";
+const RUNNER_VERSION: &str = "taskzip-score-2";
 
 #[derive(Clone, Copy, Default)]
 pub struct ExecOptions {
